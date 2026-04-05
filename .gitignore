@@ -1,0 +1,23 @@
+# Scripts - runtime/cache/secrets
+__pycache__/
+.venv/
+.env
+Creds/
+
+#  - legacy/unused modules
+draw.py
+reports.py
+
+# Scripts - old superseded migrations
+add_importer_fields.sql
+audits.sql
+energy_data.sql
+migration.sql
+projects.sql
+storage_reports.sql
+storage.sql
+
+# Scripts - docs/examples
+example_output.json
+SETUP.md
+minaml-backend-flow.md
