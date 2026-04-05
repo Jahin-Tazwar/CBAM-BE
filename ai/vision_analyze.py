@@ -48,10 +48,10 @@ MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 # Use Vertex AI Search grounding (the-eye data store)
 DATA_STORE_PATH = (
     f"projects/{os.getenv('GS_PROJECT')}/"
-    f"locations/global/collections/default_collection/"
+    f"locations/global/"
+    f"collections/default_collection/"
     f"dataStores/{os.getenv('DATA_STORE_ID')}"
 )
-
 from vertexai.generative_models import grounding
 
 tools = [
