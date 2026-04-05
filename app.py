@@ -66,6 +66,9 @@ class GenerateReportReq(BaseModel):
 @app.get("/")
 async def root():
     return {"status": "ok", "message": "CBAM Pipeline API"}
+@app.head("/")
+async def root():
+    return {"status": "ok", "message": "CBAM Pipeline API"}
 
 
 @app.options("/upload-bill")
