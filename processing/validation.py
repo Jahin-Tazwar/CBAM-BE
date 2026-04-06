@@ -24,6 +24,9 @@ class ValidationResult(TypedDict):
     other_years_found: list[dict]
     confidence_avg: float
     consistency_score: float
+    completeness_warnings: list[str]
+    confidence_warnings: list[str]
+    consistency_warnings: list[str]
 
 
 class DataSpike(TypedDict):
@@ -60,7 +63,10 @@ def validate_project_data(
         "data_summary": {},
         "other_years_found": [],
         "confidence_avg": 0.0,
-        "consistency_score": 0.0
+        "consistency_score": 0.0,
+        "completeness_warnings": [],
+        "confidence_warnings": [],
+        "consistency_warnings": []
     }
     
     expected_months = _get_expected_months(reporting_year)
@@ -97,6 +103,9 @@ def validate_project_data(
                 result["warnings"].append(
                     f"Found {len(records)} records from year {year}, but report is for {reporting_year}. "
                     f"Months: {', '.join(months[:5])}{'...' if len(months) > 5 else ''}"
+                )
+                result["completeness_warnings"].append(
+                    f"Data from {year}: {len(records)} records in {', '.join(months[:3])}{'...' if len(months) > 3 else ''}"
                 )
     
     data = data_by_year.get(reporting_year, [])
@@ -138,11 +147,15 @@ def validate_project_data(
     
     if duplicates:
         result["warnings"].append(f"Duplicate entries found for months: {', '.join(duplicates)}")
+        result["consistency_warnings"].append(f"Duplicate entries found for months: {', '.join(duplicates)}")
     
     spikes = _detect_spikes(energy_by_month)
     if spikes:
         for spike in spikes:
             result["warnings"].append(
+                f"{spike['month']}: {spike.get('energy_type', 'consumption')} unusually high (+{spike['deviation_percent']:.0f}%)"
+            )
+            result["consistency_warnings"].append(
                 f"{spike['month']}: {spike.get('energy_type', 'consumption')} unusually high (+{spike['deviation_percent']:.0f}%)"
             )
     
@@ -172,11 +185,13 @@ def validate_project_data(
     
     if result["confidence_avg"] < 0.7:
         result["warnings"].append("Low confidence extraction detected in some records")
+        result["confidence_warnings"].append(f"Low confidence extraction ({int(result['confidence_avg'] * 100)}%) - some records may need manual review")
     
     missing_by_type = _check_missing_energy_types(data, energy_by_month)
     for etype, missing_months_list in missing_by_type.items():
         if missing_months_list:
             result["warnings"].append(f"{etype.replace('_', ' ').title()} missing data for: {', '.join(missing_months_list)}")
+            result["completeness_warnings"].append(f"{etype.replace('_', ' ').title()} missing: {', '.join(missing_months_list)}")
     
     return result
 
