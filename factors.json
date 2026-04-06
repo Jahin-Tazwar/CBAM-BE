@@ -1,0 +1,103 @@
+{
+  "metadata": {
+    "year": "latest available",
+    "sources": ["IEA", "IPCC"],
+    "notes": "Electricity: IEA Emissions Factors 2025 edition (CO₂ per kWh from electricity and heat generation, converted to kgCO₂e/kWh; trade and T&D loss adjustments applied where available; CO₂e approximates CO₂ as CH₄/N₂O contributions are negligible for grid electricity). Other fuels: IPCC 2006 Guidelines Tier 1 default CO₂ emission factors for stationary combustion (kgCO₂/TJ, net calorific basis, oxidation factor=1), converted to requested units using standard IPCC/IEA net calorific values and densities for industrial use. Steam: derived from typical natural-gas boiler efficiency (~80%) and standard industrial steam enthalpy; actual value varies by fuel mix and efficiency. Dataset aligned with CBAM/ETS principles for auditability. Only countries with reliable IEA-published data included for electricity. Global fallback for electricity (when no country-specific data available): 0.445 kgCO2e/kWh based on IEA global CO₂ intensity of electricity generation in 2024 (Electricity 2025 report)."
+  },
+  "factors": {
+    "electricity": {
+      "type": "country_specific",
+      "unit": "kgCO2e per kWh",
+      "global_fallback": 0.445,
+      "values": {
+        "Algeria": 0.500,
+        "Argentina": 0.258,
+        "Australia": 0.583,
+        "Bangladesh": 0.630,
+        "Belgium": 0.141,
+        "Brazil": 0.066,
+        "Bulgaria": 0.324,
+        "Canada": 0.119,
+        "Chile": 0.221,
+        "China": 0.589,
+        "Colombia": 0.210,
+        "Croatia": 0.148,
+        "Czech Republic": 0.390,
+        "Denmark": 0.062,
+        "Egypt": 0.400,
+        "Estonia": 0.454,
+        "Finland": 0.042,
+        "France": 0.041,
+        "Germany": 0.331,
+        "Greece": 0.295,
+        "Hungary": 0.153,
+        "India": 0.747,
+        "Indonesia": 0.753,
+        "Ireland": 0.241,
+        "Israel": 0.398,
+        "Italy": 0.257,
+        "Japan": 0.448,
+        "Kazakhstan": 0.606,
+        "Korea, Republic of": 0.456,
+        "Lithuania": 0.068,
+        "Malaysia": 0.615,
+        "Mexico": 0.421,
+        "Netherlands": 0.233,
+        "New Zealand": 0.090,
+        "Nigeria": 0.404,
+        "Norway": 0.006,
+        "Peru": 0.221,
+        "Philippines": 0.770,
+        "Poland": 0.544,
+        "Puerto Rico": 0.609,
+        "Qatar": 0.461,
+        "Romania": 0.225,
+        "Saudi Arabia": 0.597,
+        "Serbia": 0.669,
+        "Singapore": 0.378,
+        "Slovakia": 0.097,
+        "South Africa": 0.873,
+        "Spain": 0.133,
+        "Sweden": 0.010,
+        "Switzerland": 0.021,
+        "Taiwan (Chinese Taipei)": 0.554,
+        "Thailand": 0.432,
+        "Turkiye": 0.414,
+        "United Arab Emirates": 0.358,
+        "United Kingdom": 0.175,
+        "United States": 0.331,
+        "Viet Nam": 0.558
+      }
+    },
+    "natural_gas": {
+      "type": "default",
+      "unit": "kgCO2e per m3",
+      "value": 2.0
+    },
+    "diesel": {
+      "type": "default",
+      "unit": "kgCO2e per liter",
+      "value": 2.68
+    },
+    "coal": {
+      "type": "default",
+      "unit": "kgCO2e per kg",
+      "value": 2.4
+    },
+    "lpg": {
+      "type": "default",
+      "unit": "kgCO2e per kg",
+      "value": 2.9
+    },
+    "steam": {
+      "type": "derived",
+      "unit": "kgCO2e per ton",
+      "note": "Steam emissions depend on fuel source and boiler efficiency. Typical average for industrial steam generation (natural gas boiler at ~80% efficiency) is approximately 200 kgCO2e/ton; use site-specific fuel mix for precise CBAM calculations."
+    },
+    "fuel_oil": {
+      "type": "default",
+      "unit": "kgCO2e per liter",
+      "value": 2.9
+    }
+  }
+}

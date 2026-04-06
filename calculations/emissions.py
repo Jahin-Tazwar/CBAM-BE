@@ -3,44 +3,21 @@ CBAM Pipeline: Emission Calculation Module
 
 Calculates Scope 1, Scope 2, and total embedded emissions based on EU CBAM regulations.
 Supports both transitional (2023-2025) and final (2026+) CBAM reporting formats.
+
+Emission factors loaded from factors.json (IEA 2025, IPCC 2006)
 """
 
-from typing import TypedDict, Literal
-from dataclasses import dataclass
+import json
 import os
-from dotenv import load_dotenv
+from typing import TypedDict, Literal
 
-load_dotenv()
+# Load emission factors from JSON file (in parent Scripts directory)
+_factors_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "factors.json")
+with open(_factors_path, "r") as f:
+    _factors_data = json.load(f)
 
+_factors = _factors_data["factors"]
 
-@dataclass
-class EmissionFactors:
-    """Standard emission factors per EU CBAM Annex I.
-    
-    All combustion fuels are in kgCO2/MWh (equivalent to gCO2/kWh / 1000 * 1000 = same units)
-    For gases: kWh/m³ × kgCO2/kWh × 1000 = kgCO2/m³, then /1000 to get kgCO2/kg for gases
-    """
-    
-    # Scope 2 - Grid Electricity (kgCO2/MWh) - standard EU grid factor
-    electricity_default: float = 276.0      # 0.276 tCO2/MWh = 276 kgCO2/MWh
-    bd_grid_factor: float = 630.0           # 0.63 tCO2/MWh for Bangladesh
-    eu_grid_avg: float = 276.0             # EU average
-    
-    # Scope 1 - Combustion (kgCO2/MWh)
-    # Natural gas: ~11 kWh/m³ × 0.2 kgCO2/kWh ≈ 2.2 kgCO2/m³ ÷ 11 kWh/m³ × 1000 = 200 kgCO2/MWh
-    natural_gas: float = 200.0              # kgCO2/MWh
-    diesel: float = 2744.0                  # kgCO2/MWh (~3.1 kgCO2/liter, ~8.9 kWh/liter diesel)
-    coal_avg: float = 3380.0                # kgCO2/MWh for bituminous coal (~34 MJ/kg)
-    lpg: float = 2580.0                    # kgCO2/MWh (~2.58 kgCO2/kg, ~12.8 kWh/kg LPG)
-    fuel_oil: float = 3150.0               # kgCO2/MWh (~3.15 kgCO2/liter, ~10 kWh/liter)
-    biomass: float = 0.0                    # kgCO2/MWh (carbon neutral)
-    
-    # Steam/Heat (kgCO2/GJ)
-    steam: float = 65.0
-    
-    # Conversion factors
-    gas_cv: float = 11.0            # kWh per m3 natural gas
-    
 
 class EmissionResult(TypedDict):
     """Result of emission calculation."""
@@ -52,23 +29,36 @@ class EmissionResult(TypedDict):
     calculation_method: str
 
 
-# Load from environment (allows override per installation)
-_factors = EmissionFactors()
+# Default fallback for electricity (used if country not in JSON)
+_DEFAULT_ELECTRICITY_FACTOR_KGCO2_PER_KWH = 276.0  # kgCO2/MWh converted to per kWh = 0.276
 
-try:
-    _factors.bd_grid_factor = float(os.getenv("BD_GRID_FACTOR", "630.0"))
-    _factors.electricity_default = float(os.getenv("ELECTRICITY_FACTOR", "276.0"))
-    _factors.natural_gas = float(os.getenv("GAS_FACTOR", "200.0"))
-    _factors.diesel = float(os.getenv("DIESEL_FACTOR", "2744.0"))
-    _factors.coal_avg = float(os.getenv("COAL_FACTOR", "3380.0"))
-    _factors.lpg = float(os.getenv("LPG_FACTOR", "2580.0"))
-except ValueError:
-    pass
+
+def _get_electricity_factor(country: str) -> float:
+    """
+    Get electricity emission factor based on country.
+    Returns factor in kgCO2e per kWh.
+    
+    Args:
+        country: Country name (e.g., "Bangladesh", "Germany")
+    
+    Returns:
+        Factor in kgCO2e/kWh
+    """
+    electricity_data = _factors.get("electricity", {})
+    values = electricity_data.get("values", {})
+    global_fallback = electricity_data.get("global_fallback", 0.445)
+    
+    # Try to find country-specific factor
+    factor = values.get(country, global_fallback)
+    
+    # Convert from kgCO2e/kWh to kgCO2e/MWh (multiply by 1000)
+    # But we'll handle this in the calculation using kWh directly
+    return factor
 
 
 def calculate_emissions_from_aggregated(
     aggregated_data: dict,
-    country: str = "BD",
+    country: str = "Unknown",
     reporting_format: Literal["transitional", "final"] = "transitional"
 ) -> EmissionResult:
     """
@@ -76,11 +66,20 @@ def calculate_emissions_from_aggregated(
     
     Args:
         aggregated_data: Output from aggregation.py
-        country: Country code for electricity factor
+        country: Country name for electricity factor lookup
         reporting_format: 'transitional' (uses default factors) or 'final' (uses actuals)
     
     Returns:
         EmissionResult with scope breakdown and fuel type breakdown
+    
+    Emission calculation formulas (from factors.json):
+    - Electricity: kWh × kgCO2e/kWh ÷ 1000 = tCO2e
+    - Natural Gas: m3 × 2.0 kgCO2e/m3 ÷ 1000 = tCO2e
+    - Diesel: liters × 2.68 kgCO2e/liter ÷ 1000 = tCO2e
+    - Coal: kg × 2.4 kgCO2e/kg ÷ 1000 = tCO2e (input in tons → tons×1000×2.4÷1000 = tons×2.4)
+    - LPG: kg × 2.9 kgCO2e/kg ÷ 1000 = tCO2e
+    - Steam: tons × 200 kgCO2e/ton ÷ 1000 = tCO2e
+    - Fuel Oil: liters × 2.9 kgCO2e/liter ÷ 1000 = tCO2e
     """
     result: EmissionResult = {
         "scope1_tco2e": 0.0,
@@ -91,76 +90,138 @@ def calculate_emissions_from_aggregated(
         "calculation_method": "default"
     }
     
-    elec_factor = _get_electricity_factor(country, reporting_format)
-    result["factors_used"]["electricity"] = elec_factor
+    # Get electricity factor (in kgCO2e per kWh)
+    elec_factor_kwh = _get_electricity_factor(country)
+    elec_factor_mwh = elec_factor_kwh * 1000  # Convert to kgCO2e per MWh
+    result["factors_used"]["electricity"] = elec_factor_mwh
     
-    electricity_mwh = aggregated_data.get("total_electricity_mwh", 0)
-    scope2_elec = (electricity_mwh * elec_factor) / 1000
+    # Electricity (Scope 2): kWh × kgCO2e/kWh ÷ 1000 = tCO2e
+    # Using kWh directly: total_electricity_kwh × factor_kwh ÷ 1000 = tCO2e
+    electricity_kwh = aggregated_data.get("total_electricity_kwh", 0)
+    scope2_elec = electricity_kwh * elec_factor_kwh / 1000
     result["scope2_tco2e"] = round(scope2_elec, 4)
     result["by_fuel_type"]["electricity"] = round(scope2_elec, 4)
     
     scope1_total = 0.0
     
-    diesel_mwh = aggregated_data.get("total_diesel_liters", 0) * 8.9 / 1000
-    diesel_emissions = (diesel_mwh * _factors.diesel) / 1000
+    # Diesel (Scope 1): liters × 2.68 kgCO2e/liter ÷ 1000 = tCO2e
+    diesel_factor = _factors["diesel"]["value"]  # 2.68 kgCO2e/liter
+    diesel_liters = aggregated_data.get("total_diesel_liters", 0)
+    diesel_emissions = diesel_liters * diesel_factor / 1000
     scope1_total += diesel_emissions
     result["by_fuel_type"]["diesel"] = round(diesel_emissions, 4)
     
+    # Coal (Scope 1): tons → kg: tons × 1000, then kg × 2.4 kgCO2e/kg ÷ 1000 = tons × 2.4 = tCO2e
+    coal_factor = _factors["coal"]["value"]  # 2.4 kgCO2e/kg
     coal_tons = aggregated_data.get("total_coal_tons", 0)
-    coal_mwh = coal_tons * 1000 * 6.67 / 1000
-    coal_emissions = (coal_mwh * _factors.coal_avg) / 1000
+    coal_emissions = coal_tons * coal_factor  # Direct: tons × 2.4 = tCO2e
     scope1_total += coal_emissions
     result["by_fuel_type"]["coal"] = round(coal_emissions, 4)
     
+    # LPG (Scope 1): kg × 2.9 kgCO2e/kg ÷ 1000 = tCO2e
+    lpg_factor = _factors["lpg"]["value"]  # 2.9 kgCO2e/kg
     lpg_kg = aggregated_data.get("total_lpg_kg", 0)
-    lpg_mwh = lpg_kg * 12.8 / 1000
-    lpg_emissions = (lpg_mwh * _factors.lpg) / 1000
+    lpg_emissions = lpg_kg * lpg_factor / 1000
     scope1_total += lpg_emissions
     result["by_fuel_type"]["lpg"] = round(lpg_emissions, 4)
     
-    natural_gas_mwh = aggregated_data.get("total_natural_gas_mwh", 0)
-    gas_emissions = (natural_gas_mwh * _factors.natural_gas) / 1000
+    # Natural Gas (Scope 1): m3 × 2.0 kgCO2e/m3 ÷ 1000 = tCO2e
+    # Note: _m3_to_mwh converts m3 to MWh, but we use direct factor from JSON
+    natural_gas_factor = _factors["natural_gas"]["value"]  # 2.0 kgCO2e/m3
+    natural_gas_m3 = aggregated_data.get("total_natural_gas_m3", 0)
+    gas_emissions = natural_gas_m3 * natural_gas_factor / 1000
     scope1_total += gas_emissions
     result["by_fuel_type"]["natural_gas"] = round(gas_emissions, 4)
     
-    steam_gj = aggregated_data.get("total_steam_gj", 0)
-    steam_emissions = (steam_gj * _factors.steam) / 1000
+    # Steam (Scope 1): tons × 200 kgCO2e/ton ÷ 1000 = tCO2e
+    steam_factor = 200.0  # kgCO2e/ton (from factors.json note)
+    steam_tons = aggregated_data.get("total_steam_gj", 0) * 0.1  # GJ to tons (approx)
+    steam_emissions = steam_tons * steam_factor / 1000
     scope1_total += steam_emissions
     result["by_fuel_type"]["steam"] = round(steam_emissions, 4)
     
+    # Fuel Oil (Scope 1): liters × 2.9 kgCO2e/liter ÷ 1000 = tCO2e
+    fuel_oil_factor = _factors["fuel_oil"]["value"]  # 2.9 kgCO2e/liter
     fuel_oil_liters = aggregated_data.get("total_fuel_oil_liters", 0)
-    fuel_oil_mwh = fuel_oil_liters * 10 / 1000
-    fuel_oil_emissions = (fuel_oil_mwh * _factors.fuel_oil) / 1000
+    fuel_oil_emissions = fuel_oil_liters * fuel_oil_factor / 1000
     scope1_total += fuel_oil_emissions
     result["by_fuel_type"]["fuel_oil"] = round(fuel_oil_emissions, 4)
     
     result["scope1_tco2e"] = round(scope1_total, 4)
     result["total_tco2e"] = round(scope1_total + scope2_elec, 4)
     
-    result["factors_used"]["diesel"] = _factors.diesel
-    result["factors_used"]["coal"] = _factors.coal_avg
-    result["factors_used"]["lpg"] = _factors.lpg
-    result["factors_used"]["natural_gas"] = _factors.natural_gas
-    result["factors_used"]["steam"] = _factors.steam
-    result["factors_used"]["fuel_oil"] = _factors.fuel_oil
+    result["factors_used"]["diesel"] = diesel_factor
+    result["factors_used"]["coal"] = coal_factor
+    result["factors_used"]["lpg"] = lpg_factor
+    result["factors_used"]["natural_gas"] = natural_gas_factor
+    result["factors_used"]["steam"] = steam_factor
+    result["factors_used"]["fuel_oil"] = fuel_oil_factor
     
     return result
 
 
-def _get_electricity_factor(
-    country: str,
-    reporting_format: str
-) -> float:
-    """Get electricity emission factor based on country and format."""
+def calculate_monthly_emissions(
+    monthly_breakdown: dict,
+    country: str = "Unknown"
+) -> list[dict]:
+    """
+    Calculate emissions for each month.
     
-    if reporting_format == "final":
-        if country == "BD":
-            return _factors.bd_grid_factor
-        elif country in ["CN", "IN", "TR", "UA"]:
-            return _factors.electricity_default
-        return _factors.electricity_default
+    Args:
+        monthly_breakdown: Dict of {month: {energy_type: value, ...}}
+        country: Country name for electricity factor
     
-    return _factors.electricity_default
+    Returns:
+        List of {month, scope1, scope2, total} sorted by month
+    """
+    elec_factor_kwh = _get_electricity_factor(country)
+    
+    monthly_results = []
+    
+    for month, energies in sorted(monthly_breakdown.items()):
+        scope1 = 0.0
+        scope2 = 0.0
+        
+        # Electricity (Scope 2)
+        electricity_kwh = energies.get("electricity_kwh", 0)
+        scope2 += electricity_kwh * elec_factor_kwh / 1000
+        
+        # Diesel (Scope 1)
+        diesel_liters = energies.get("diesel_liters", 0)
+        scope1 += diesel_liters * _factors["diesel"]["value"] / 1000
+        
+        # Coal (Scope 1)
+        coal_tons = energies.get("coal_tons", 0)
+        scope1 += coal_tons * _factors["coal"]["value"]
+        
+        # LPG (Scope 1)
+        lpg_kg = energies.get("lpg_kg", 0)
+        scope1 += lpg_kg * _factors["lpg"]["value"] / 1000
+        
+        # Natural Gas (Scope 1)
+        natural_gas_m3 = energies.get("natural_gas_m3", 0)
+        scope1 += natural_gas_m3 * _factors["natural_gas"]["value"] / 1000
+        
+        # Steam (Scope 1)
+        steam_gj = energies.get("steam_gj", 0)
+        steam_tons = steam_gj * 0.1
+        scope1 += steam_tons * 200.0 / 1000
+        
+        # Fuel Oil (Scope 1)
+        fuel_oil_liters = energies.get("fuel_oil_liters", 0)
+        scope1 += fuel_oil_liters * _factors["fuel_oil"]["value"] / 1000
+        
+        # Biomass (Scope 1) - optional, often zero for CBAM
+        biomass_kg = energies.get("biomass_kg", 0)
+        
+        monthly_results.append({
+            "month": month,
+            "scope1": round(scope1, 4),
+            "scope2": round(scope2, 4),
+            "total": round(scope1 + scope2, 4)
+        })
+    
+    return monthly_results
 
 
 def calculate_single_emission(
@@ -180,94 +241,109 @@ def calculate_single_emission(
     Returns:
         Emissions in tCO2e
     """
-    kwh = 0
+    # Convert to base unit then apply factor
+    base_value = 0  # Amount in kg or liters or m3
     
     if energy_type == "electricity":
+        # Convert to kWh
         if unit == "MWh":
-            kwh = value * 1000
-        else:
-            kwh = value
+            base_value = value * 1000
+        else:  # kWh
+            base_value = value
+        factor_kwh = _get_electricity_factor("Unknown")  # Will use global fallback
+        emissions = base_value * factor_kwh / 1000
+        
     elif energy_type == "natural_gas":
-        if unit == "m3":
-            kwh = value * 11.0
+        # Convert to m3
+        if unit in ["m3", "cubic meters"]:
+            base_value = value
         elif unit == "kWh":
-            kwh = value
+            base_value = value / 11.0  # ~11 kWh per m3
         elif unit == "MWh":
-            kwh = value * 1000
+            base_value = value * 1000 / 11.0
+        factor = _factors["natural_gas"]["value"]  # 2.0 kgCO2e/m3
+        emissions = base_value * factor / 1000
+        
     elif energy_type == "diesel":
+        # Convert to liters
         if unit == "liters":
-            kwh = value * 8.9
-        elif unit == "MWh":
-            kwh = value * 1000
-        elif unit == "kWh":
-            kwh = value
-    elif energy_type == "coal":
-        if unit == "tons":
-            kwh = value * 1000 * 6.67
+            base_value = value
+        elif unit == "m3":
+            base_value = value * 1000
         elif unit == "kg":
-            kwh = value * 6.67
+            base_value = value / 0.85  # ~0.85 kg/liter density
         elif unit == "MWh":
-            kwh = value * 1000
-        elif unit == "kWh":
-            kwh = value
-    elif energy_type == "lpg":
+            base_value = value * 1000 / 8.9
+        factor = _factors["diesel"]["value"]  # 2.68 kgCO2e/liter
+        emissions = base_value * factor / 1000
+        
+    elif energy_type == "coal":
+        # Convert to kg
         if unit == "kg":
-            kwh = value * 12.8
+            base_value = value
+        elif unit in ["tons", "tonnes"]:
+            base_value = value * 1000
+        elif unit == "MWh":
+            base_value = value * 1000 / 6.67
+        factor = _factors["coal"]["value"]  # 2.4 kgCO2e/kg
+        emissions = base_value * factor / 1000
+        
+    elif energy_type == "lpg":
+        # Convert to kg
+        if unit == "kg":
+            base_value = value
         elif unit == "liters":
-            kwh = value * 6.5
+            base_value = value * 0.51  # ~0.51 kg/liter density
         elif unit == "MWh":
-            kwh = value * 1000
-        elif unit == "kWh":
-            kwh = value
+            base_value = value * 1000 / 12.8
+        factor = _factors["lpg"]["value"]  # 2.9 kgCO2e/kg
+        emissions = base_value * factor / 1000
+        
     elif energy_type == "steam":
-        if unit == "GJ":
-            kwh = value * 277.78
+        # Convert to tons
+        if unit == "tons":
+            base_value = value
+        elif unit == "GJ":
+            base_value = value * 0.1  # ~0.1 tons/GJ
         elif unit == "MWh":
-            kwh = value * 1000
-        elif unit == "kWh":
-            kwh = value
+            base_value = value * 0.36  # Approximate
+        factor = 200.0  # kgCO2e/ton
+        emissions = base_value * factor / 1000
+        
     elif energy_type == "fuel_oil":
+        # Convert to liters
         if unit == "liters":
-            kwh = value * 10
-        elif unit == "MWh":
-            kwh = value * 1000
-        elif unit == "kWh":
-            kwh = value
+            base_value = value
+        elif unit == "m3":
+            base_value = value * 1000
+        elif unit == "kg":
+            base_value = value / 0.85
+        factor = _factors["fuel_oil"]["value"]  # 2.9 kgCO2e/liter
+        emissions = base_value * factor / 1000
+        
     elif energy_type == "biomass":
-        kwh = 0
+        emissions = 0.0
+        
+    else:
+        emissions = 0.0
     
-    if kwh <= 0:
-        return 0.0
-    
-    factor_map = {
-        "electricity": _factors.electricity_default,
-        "natural_gas": _factors.natural_gas,
-        "diesel": _factors.diesel,
-        "coal": _factors.coal_avg,
-        "lpg": _factors.lpg,
-        "steam": _factors.steam,
-        "fuel_oil": _factors.fuel_oil,
-        "biomass": 0.0
-    }
-    
-    factor = factor_map.get(energy_type, 0.0)
-    emissions_tco2e = (kwh * factor) / 1000 / 1000
-    
-    return round(emissions_tco2e, 6)
+    return round(emissions, 6)
 
 
 def get_emission_factors_summary() -> dict:
     """Returns all emission factors for documentation."""
+    electricity_data = _factors["electricity"]
+    
     return {
-        "electricity_kgco2_per_mwh": _factors.electricity_default,
-        "natural_gas_kgco2_per_mwh": _factors.natural_gas,
-        "diesel_kgco2_per_mwh": _factors.diesel,
-        "coal_kgco2_per_mwh": _factors.coal_avg,
-        "lpg_kgco2_per_mwh": _factors.lpg,
-        "steam_kgco2_per_gj": _factors.steam,
-        "fuel_oil_kgco2_per_mwh": _factors.fuel_oil,
-        "biomass_kgco2_per_mwh": _factors.biomass,
-        "note": "All factors per EU CBAM Regulation 2023/956 Annex I. Combustion fuels in kgCO2/MWh, steam in kgCO2/GJ"
+        "electricity_kgco2_per_kwh": electricity_data.get("global_fallback", 0.445),
+        "natural_gas_kgco2_per_m3": _factors["natural_gas"]["value"],
+        "diesel_kgco2_per_liter": _factors["diesel"]["value"],
+        "coal_kgco2_per_kg": _factors["coal"]["value"],
+        "lpg_kgco2_per_kg": _factors["lpg"]["value"],
+        "steam_kgco2_per_ton": 200.0,
+        "fuel_oil_kgco2_per_liter": _factors["fuel_oil"]["value"],
+        "source": "IEA 2025, IPCC 2006",
+        "note": "Emission factors from factors.json"
     }
 
 

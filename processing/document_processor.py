@@ -35,6 +35,18 @@ ENERGY_TYPE_MAP = {
     "steam": "steam",
 }
 
+# Map sheet names to energy types
+SHEET_TO_ENERGY_TYPE = {
+    "electricity": "electricity",
+    "natural gas": "natural_gas",
+    "natural gas " : "natural_gas",
+    "coal": "coal",
+    "diesel": "diesel",
+    "lpg": "lpg",
+    "steam": "steam",
+    "fuel oil": "fuel_oil",
+}
+
 
 MAGIC_BYTES = {
     b'\xff\xd8\xff': 'image/jpeg',
@@ -258,6 +270,12 @@ def process_uploaded_bill(
         if not energy_type:
             unit = record.get("unit", "")
             energy_type = get_energy_type_from_unit(unit)
+        
+        # Fallback: Try using source_sheet if energy_type still not set
+        if not energy_type:
+            source_sheet = record.get("source_sheet", "")
+            if source_sheet:
+                energy_type = SHEET_TO_ENERGY_TYPE.get(source_sheet.lower().strip())
         
         if not energy_type:
             errors.append(f"Record {idx + 1}: Could not determine energy type")

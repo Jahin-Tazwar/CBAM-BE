@@ -6,8 +6,10 @@ Supports document upload, energy data processing, and CBAM report generation.
 """
 
 import os
+import asyncio
 import mimetypes
 import requests
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Depends, HTTPException, Header, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -55,6 +57,11 @@ def get_user(authorization: str = Header(None)) -> str:
 
 class UploadBillReq(BaseModel):
     file_path: str
+    project_id: str
+
+
+class UploadBillsReq(BaseModel):
+    file_paths: list[str]
     project_id: str
 
 
@@ -108,6 +115,86 @@ async def upload_bill(req: UploadBillReq, user_id: str = Depends(get_user)):
     except Exception as e:
         print(f"Error uploading bill: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to process bill: {str(e)}")
+
+
+@app.post("/upload-bills")
+async def upload_bills(req: UploadBillsReq, user_id: str = Depends(get_user)):
+    """
+    Upload and process multiple energy bills in parallel.
+    
+    Uses ThreadPoolExecutor to process files concurrently for better performance.
+    """
+    try:
+        supabase = get_supabase()
+        
+        # Verify project exists
+        project = supabase.table("projects").select("id").eq("id", req.project_id).eq("user_id", user_id).single().execute()
+        if not project.data:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Thread pool for parallel processing
+        executor = ThreadPoolExecutor(max_workers=min(len(req.file_paths), 5))
+        loop = asyncio.get_event_loop()
+        
+        async def process_single_file(file_path: str):
+            """Process a single file - runs in thread pool for true parallelism."""
+            try:
+                result = await loop.run_in_executor(
+                    executor, 
+                    process_uploaded_bill, 
+                    file_path, 
+                    req.project_id, 
+                    user_id, 
+                    supabase
+                )
+                return {
+                    "status": "success",
+                    "file_path": file_path,
+                    "records_saved": result.get("records_saved", 0),
+                    "records": result.get("records", []),
+                    "source_file": result.get("source_file"),
+                    "annotated_url": result.get("annotated_url"),
+                    "error": None
+                }
+            except Exception as e:
+                return {
+                    "status": "error",
+                    "file_path": file_path,
+                    "records_saved": 0,
+                    "records": [],
+                    "source_file": None,
+                    "annotated_url": None,
+                    "error": str(e)
+                }
+        
+        # Process all files concurrently
+        print(f"[UPLOAD-BILLS] Processing {len(req.file_paths)} files in parallel...")
+        tasks = [process_single_file(fp) for fp in req.file_paths]
+        results = await asyncio.gather(*tasks)
+        
+        # Cleanup executor
+        executor.shutdown(wait=False)
+        
+        # Aggregate results
+        total_records = sum(r.get("records_saved", 0) for r in results)
+        errors = [r for r in results if r.get("status") == "error"]
+        successes = [r for r in results if r.get("status") == "success"]
+        
+        return {
+            "status": "success" if len(errors) == 0 else "partial_success",
+            "message": f"Processed {len(successes)}/{len(req.file_paths)} files, saved {total_records} records",
+            "total_files": len(req.file_paths),
+            "successful_files": len(successes),
+            "failed_files": len(errors),
+            "total_records_saved": total_records,
+            "results": results
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error uploading bills: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to process bills: {str(e)}")
 
 
 @app.get("/energy/{project_id}")
@@ -207,11 +294,17 @@ async def debug_emissions(project_id: str, user_id: str = Depends(get_user)):
         aggregated = aggregate_energy(supabase, project_id, reporting_year)
         totals = get_yearly_totals(supabase, project_id, reporting_year)
         
-        from calculations.emissions import calculate_emissions_from_aggregated, get_emission_factors_summary
+        from calculations.emissions import calculate_emissions_from_aggregated, get_emission_factors_summary, calculate_monthly_emissions
         emission_result = calculate_emissions_from_aggregated(
             aggregated,
             country=country,
             reporting_format="transitional"
+        )
+        
+        # Calculate monthly emissions for trend chart
+        monthly_emissions = calculate_monthly_emissions(
+            aggregated.get("monthly_breakdown", {}),
+            country=country
         )
         
         production_volume = project.data.get("production_volume", 0)
@@ -239,6 +332,7 @@ async def debug_emissions(project_id: str, user_id: str = Depends(get_user)):
             "aggregation": aggregated,
             "emission_factors": get_emission_factors_summary(),
             "emissions": emission_result,
+            "monthly_emissions": monthly_emissions,
             "allocation": allocation_result,
             "calculation_explanation": {
                 "scope1": "Direct emissions from combustion (natural_gas, diesel, coal, lpg, steam, fuel_oil)",
