@@ -22,10 +22,13 @@ class ValidationResult(TypedDict):
     reporting_year: int
     data_summary: dict
     other_years_found: list[dict]
+    confidence_avg: float
+    consistency_score: float
 
 
 class DataSpike(TypedDict):
     month: str
+    energy_type: str
     value: float
     expected_range: tuple[float, float]
     deviation_percent: float
@@ -55,7 +58,9 @@ def validate_project_data(
         "errors": [],
         "reporting_year": reporting_year,
         "data_summary": {},
-        "other_years_found": []
+        "other_years_found": [],
+        "confidence_avg": 0.0,
+        "consistency_score": 0.0
     }
     
     expected_months = _get_expected_months(reporting_year)
@@ -136,14 +141,64 @@ def validate_project_data(
     
     spikes = _detect_spikes(energy_by_month)
     if spikes:
-        result["warnings"].append(f"Abnormal spikes detected in: {', '.join([s['month'] for s in spikes])}")
+        for spike in spikes:
+            result["warnings"].append(
+                f"{spike['month']}: {spike.get('energy_type', 'consumption')} unusually high (+{spike['deviation_percent']:.0f}%)"
+            )
     
-    result["quality"] = _determine_quality(result["completeness"], duplicates, spikes)
+    confidence_sum = 0.0
+    confidence_count = 0
+    for record in data:
+        conf = record.get("extraction_confidence") or record.get("confidence_score")
+        if conf is not None:
+            confidence_sum += float(conf)
+            confidence_count += 1
+    
+    result["confidence_avg"] = round(confidence_sum / confidence_count, 4) if confidence_count > 0 else 0.8
+    
+    consistency_score = 1.0
+    if duplicates:
+        consistency_score -= 0.15
+    if spikes:
+        consistency_score -= min(0.2, len(spikes) * 0.1)
+    if len(missing) > 0:
+        consistency_score -= min(0.15, len(missing) * 0.05)
+    result["consistency_score"] = round(max(0, consistency_score), 4)
+    
+    result["quality"] = _determine_quality(result["completeness"], duplicates, spikes, result["confidence_avg"], result["consistency_score"])
     
     if result["completeness"] < 0.5:
         result["errors"].append(f"Data completeness ({result['completeness']:.1%}) is below 50% threshold")
     
+    if result["confidence_avg"] < 0.7:
+        result["warnings"].append("Low confidence extraction detected in some records")
+    
+    missing_by_type = _check_missing_energy_types(data, energy_by_month)
+    for etype, missing_months_list in missing_by_type.items():
+        if missing_months_list:
+            result["warnings"].append(f"{etype.replace('_', ' ').title()} missing data for: {', '.join(missing_months_list)}")
+    
     return result
+
+
+def _check_missing_energy_types(data: list, energy_by_month: dict) -> dict[str, list[str]]:
+    """Check which energy types are missing for each month."""
+    all_energy_types = set(r.get("energy_type") for r in data if r.get("energy_type"))
+    months_with_data = set(energy_by_month.keys())
+    
+    missing_by_type: dict[str, list[str]] = {}
+    
+    for month in sorted(months_with_data):
+        records_for_month = energy_by_month[month]
+        types_in_month = set(r.get("energy_type") for r in records_for_month if r.get("energy_type"))
+        
+        for etype in all_energy_types:
+            if etype not in types_in_month:
+                if etype not in missing_by_type:
+                    missing_by_type[etype] = []
+                missing_by_type[etype].append(month)
+    
+    return missing_by_type
 
 
 def _group_data_by_year(data: list) -> dict:
@@ -205,6 +260,7 @@ def _detect_spikes(energy_by_month: dict) -> list[DataSpike]:
                 deviation = ((entry["value"] - mean_val) / mean_val) * 100
                 spikes.append({
                     "month": entry["month"],
+                    "energy_type": etype,
                     "value": entry["value"],
                     "expected_range": (0, round(threshold, 2)),
                     "deviation_percent": round(deviation, 1)
@@ -216,14 +272,16 @@ def _detect_spikes(energy_by_month: dict) -> list[DataSpike]:
 def _determine_quality(
     completeness: float,
     duplicates: list,
-    spikes: list
+    spikes: list,
+    confidence_avg: float = 0.8,
+    consistency_score: float = 1.0
 ) -> Literal["high", "medium", "low"]:
     """Determines overall data quality."""
     
-    if completeness >= 0.9 and not duplicates and not spikes:
+    if completeness >= 0.9 and not duplicates and not spikes and confidence_avg >= 0.8 and consistency_score >= 0.8:
         return "high"
     
-    if completeness >= 0.7:
+    if completeness >= 0.7 and confidence_avg >= 0.6:
         return "medium"
     
     return "low"
