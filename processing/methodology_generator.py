@@ -118,7 +118,7 @@ def _build_sections(
     completeness: float
 ) -> list[dict[str, str]]:
     """Build detailed sections for Excel export."""
-    country = project_data.get("factory_country", "Unknown")
+    country = (project_data.get("factory_country", "Unknown") or "Unknown").strip()
     has_supplier_data = calculation_metadata.get("has_supplier_data", False)
     fallback_used = calculation_metadata.get("fallback_used", False)
     estimation_used = calculation_metadata.get("estimation_used", False)
@@ -282,11 +282,17 @@ def get_calculation_metadata(
     electricity_values = factors_data.get("electricity", {}).get("values", {})
     global_fallback = factors_data.get("electricity", {}).get("global_fallback", 0.445)
     
+    country_normalized = country.strip()
+    
     has_real_data = aggregated_data.get("total_records", 0) > 0
     used_default_factors = True
-    used_country_factor = country in electricity_values
-    fallback_used = country not in electricity_values
+    used_country_factor = country_normalized in electricity_values
+    fallback_used = country_normalized not in electricity_values
     estimation_used = validation.get("completeness", 1.0) < 1.0
+    
+    print(f"[METHODOLOGY DEBUG] Country: '{country}' -> '{country_normalized}'")
+    print(f"[METHODOLOGY DEBUG] In electricity_values: {used_country_factor}")
+    print(f"[METHODOLOGY DEBUG] Available countries: {list(electricity_values.keys())[:10]}...")
     
     energy_types_used = []
     if aggregated_data.get("total_electricity_kwh", 0) > 0:
