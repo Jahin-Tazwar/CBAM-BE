@@ -595,6 +595,8 @@ def save_excel_to_supabase(
             year = rp.get("year", "")
             if quarter_label and year:
                 quarter = f"_{quarter_label}_{year}"
+            elif rp.get("year") and not quarter_label:
+                quarter = "_annual"
     file_name = f"CBAM_Report{quarter}_{project_id}_{timestamp}.xlsx"
     file_path = f"reports/{user_id}/{file_name}"
     
