@@ -141,11 +141,10 @@ def _build_sections(
         "content": _build_emission_calculation_content(factors_used, energy_types)
     })
     
-    if completeness < 1.0 or fallback_used:
-        sections.append({
-            "title": "Assumptions",
-            "content": _build_assumptions_content(completeness, fallback_used)
-        })
+    sections.append({
+        "title": "Assumptions",
+        "content": _build_assumptions_content(completeness, fallback_used)
+    })
     
     sections.append({
         "title": "Limitations",
@@ -229,7 +228,7 @@ def _build_assumptions_content(completeness: float, fallback_used: bool) -> str:
         content += "• Country-specific electricity factor for this country unavailable in the emission factors database: Used global default factor (445 gCO2/kWh) as fallback. "
     
     if not content:
-        content = "No additional assumptions required - all data was complete and verified."
+        content = "No additional assumptions were required. All calculations were based on complete and verified activity data using standard emission factors."
     
     return content
 
@@ -289,10 +288,6 @@ def get_calculation_metadata(
     used_country_factor = country_normalized in electricity_values
     fallback_used = country_normalized not in electricity_values
     estimation_used = validation.get("completeness", 1.0) < 1.0
-    
-    print(f"[METHODOLOGY DEBUG] Country: '{country}' -> '{country_normalized}'")
-    print(f"[METHODOLOGY DEBUG] In electricity_values: {used_country_factor}")
-    print(f"[METHODOLOGY DEBUG] Available countries: {list(electricity_values.keys())[:10]}...")
     
     energy_types_used = []
     if aggregated_data.get("total_electricity_kwh", 0) > 0:
