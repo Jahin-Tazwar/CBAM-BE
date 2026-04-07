@@ -3,19 +3,60 @@ Vertex AI Service for CBAM Report Explanations
 
 Provides AI-powered explanations for CBAM reports using Vertex AI.
 This is ONLY for explanation/interpretation - NOT for extraction or calculations.
+
+Uses the same Vertex AI setup as vision_analyze.py for consistency.
 """
 
+import vertexai
+from vertexai.generative_models import GenerativeModel, GenerationConfig
 import os
+import json
 import time
 from typing import Any
 from datetime import datetime, timedelta
+from google.oauth2 import service_account
+from dotenv import load_dotenv
 
-try:
-    import google.generativeai as genai
-    VERTEX_AI_AVAILABLE = True
-except ImportError:
-    VERTEX_AI_AVAILABLE = False
+load_dotenv()
 
+# Credentials setup (same as vision_analyze.py)
+SERVICE_ACCOUNT_FILE = os.getenv("KEY_FILE_PATH")
+GOOGLE_CREDENTIALS_JSON = os.getenv("GOOGLE_CREDENTIALS_JSON")
+GS_PROJECT = os.getenv("GS_PROJECT")
+GS_LOCATION = os.getenv("GS_LOCATION", "global")
+
+credentials = None
+
+if GOOGLE_CREDENTIALS_JSON:
+    try:
+        credentials_dict = json.loads(GOOGLE_CREDENTIALS_JSON)
+        credentials = service_account.Credentials.from_service_account_info(credentials_dict)
+    except Exception as e:
+        print(f"[Vertex AI] Failed to load credentials from JSON: {e}")
+elif SERVICE_ACCOUNT_FILE:
+    try:
+        credentials = service_account.Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE)
+    except Exception as e:
+        print(f"[Vertex AI] Failed to load credentials from file: {e}")
+
+# Initialize Vertex AI (same as vision_analyze.py)
+VERTEX_AI_INITIALIZED = False
+if GS_PROJECT and credentials:
+    try:
+        vertexai.init(project=GS_PROJECT, location=GS_LOCATION, credentials=credentials)
+        VERTEX_AI_INITIALIZED = True
+        print(f"[Vertex AI] Initialized successfully with project={GS_PROJECT}, location={GS_LOCATION}")
+    except Exception as e:
+        print(f"[Vertex AI] Init failed: {e}")
+        VERTEX_AI_INITIALIZED = False
+
+# Model configuration
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+generation_config = GenerationConfig(
+    temperature=0.7,
+    max_output_tokens= 1024,
+)
 
 # Cache for explanations: {cache_key: {"explanation": str, "timestamp": float}}
 explanation_cache: dict[str, dict] = {}
@@ -155,14 +196,12 @@ def query_vertex_ai(question: str, context: dict) -> str:
     3. On failure, returns fallback
     4. Always returns a valid explanation (never fails)
     """
-    if not VERTEX_AI_AVAILABLE:
+    # Check if Vertex AI is available
+    if not VERTEX_AI_INITIALIZED:
         return get_fallback_explanation()
     
-    # Check if Vertex AI credentials are configured
-    google_creds = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
-    vertex_project = os.getenv("VERTEX_AI_PROJECT_ID")
-    
-    if not google_creds or not vertex_project:
+    # Check if credentials are valid
+    if not credentials:
         return get_fallback_explanation()
     
     # Check cache first
@@ -176,18 +215,12 @@ def query_vertex_ai(question: str, context: dict) -> str:
     prompt = _build_explanation_prompt(context)
     
     try:
-        # Configure Vertex AI
-        genai.configure()
-        
-        # Use Gemini model via Vertex AI
-        model = genai.GenerativeModel("gemini-2.0-flash")
+        # Use the same model setup as vision_analyze.py
+        model = GenerativeModel(MODEL_NAME)
         
         response = model.generate_content(
             prompt,
-            generation_config={
-                "temperature": 0.7,
-                "max_output_tokens": 1024,
-            }
+            generation_config=generation_config
         )
         
         explanation = response.text.strip()
