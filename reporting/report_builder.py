@@ -17,6 +17,7 @@ from supabase import Client
 from core.config import get_supabase
 from processing.aggregation import aggregate_energy, get_yearly_totals
 from processing.validation import validate_project_data
+from processing.methodology_generator import generate_methodology, get_calculation_metadata
 from calculations.emissions import calculate_emissions_from_aggregated, get_product_category
 from calculations.allocation import calculate_per_tonne, compare_to_benchmark
 
@@ -489,6 +490,8 @@ def _build_report_structure(
             "description": "Emissions allocated equally per unit of production"
         },
         
+        "methodology": _generate_methodology_for_report(proj, aggregated, validation, emission_result),
+        
         "verification_status": {
             "status": "draft",
             "verified_by": None,
@@ -496,6 +499,20 @@ def _build_report_structure(
             "certified_by_third_party": False
         }
     }
+
+
+def _generate_methodology_for_report(proj: dict, aggregated: dict, validation: dict, emission_result: dict) -> dict:
+    """Generate methodology for the report."""
+    aggregated["factors_used"] = emission_result.get("factors_used", {})
+    
+    calc_metadata = get_calculation_metadata(aggregated, proj.get("factory_country", "Unknown"), validation)
+    
+    project_data = {
+        "factory_country": proj.get("factory_country", "Unknown"),
+        "production_volume": proj.get("production_volume", 0)
+    }
+    
+    return generate_methodology(project_data, calc_metadata)
 
 
 def _calculate_risk_level(completeness: float, benchmark: dict | None) -> str:

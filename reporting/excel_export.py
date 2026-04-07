@@ -487,44 +487,41 @@ def _create_audit_trail_sheet(wb: Workbook, supabase: Client, project_id: str, r
 
 
 def _create_methodology_sheet(wb: Workbook, report: dict):
-    """Creates Methodology sheet."""
+    """Creates Methodology sheet with dynamic content from report."""
     ws = wb.create_sheet("Methodology")
     
-    headers = [
-        "Method_Type", "Calculation_Standard", "Allocation_Method",
-        "Assumptions", "Default_Values_Used"
-    ]
+    methodology = report.get("methodology", {})
     
-    _style_header_row(ws, headers)
+    ws.cell(1, 1, "Method Type")
+    ws.cell(1, 2, methodology.get("method_type", "Default Method"))
+    ws.cell(1, 1).font = Font(bold=True)
+    ws.cell(1, 2).font = Font(bold=True)
     
-    calc_params = report.get("calculation_parameters", {})
-    emb = report.get("embedded_emissions", {})
-    allocation = report.get("allocation", {})
+    ws.cell(2, 1, "")
+    ws.cell(2, 2, "")
     
-    method_type = calc_params.get("method", "Actual").title()
-    calculation_standard = calc_params.get("emission_factors_source", "EU ETS MRR")
-    allocation_method = allocation.get("method", "Production ratio") if isinstance(allocation, dict) else "Production ratio"
+    ws.cell(3, 1, "Section")
+    ws.cell(3, 2, "Content")
+    ws.cell(3, 1).font = Font(bold=True, color="FFFFFF")
+    ws.cell(3, 2).font = Font(bold=True, color="FFFFFF")
+    ws.cell(3, 1).fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
+    ws.cell(3, 2).fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
     
-    data_q = report.get("data_quality", {})
-    completeness = data_q.get("score", 0)
+    sections = methodology.get("sections", [])
+    row = 4
+    for section in sections:
+        ws.cell(row, 1, section.get("title", ""))
+        ws.cell(row, 2, section.get("content", ""))
+        
+        ws.cell(row, 1).font = Font(bold=True)
+        
+        ws.cell(row, 1).alignment = Alignment(vertical="top", wrap_text=True)
+        ws.cell(row, 2).alignment = Alignment(vertical="top", wrap_text=True)
+        
+        row += 1
     
-    if completeness < 0.5:
-        assumptions = "Limited data available - some default factors applied"
-        default_values_used = "Yes"
-    else:
-        assumptions = "All emissions allocated equally across production"
-        default_values_used = "No"
-    
-    ws.cell(2, 1, method_type)
-    ws.cell(2, 2, calculation_standard)
-    ws.cell(2, 3, allocation_method)
-    ws.cell(2, 4, assumptions)
-    ws.cell(2, 5, default_values_used)
-    
-    for col in range(1, len(headers) + 1):
-        ws.column_dimensions[get_column_letter(col)].width = 25
-    
-    ws.column_dimensions["D"].width = 50
+    ws.column_dimensions["A"].width = 25
+    ws.column_dimensions["B"].width = 80
 
 
 def _style_header_row(ws, headers: list):

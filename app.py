@@ -22,6 +22,7 @@ from calculations.emissions import calculate_emissions_from_aggregated
 from calculations.allocation import calculate_per_tonne
 from reporting.report_builder import generate_cbam_report, generate_quarterly_reports
 from reporting.excel_export import export_cbam_excel
+from processing.methodology_generator import generate_methodology, get_calculation_metadata
 
 app = FastAPI()
 
@@ -319,6 +320,16 @@ async def debug_emissions(project_id: str, user_id: str = Depends(get_user)):
             scope2_emissions=emission_result["scope2_tco2e"]
         )
         
+        validation = validate_project_data(supabase, project_id, reporting_year)
+        
+        aggregated["factors_used"] = emission_result["factors_used"]
+        calc_metadata = get_calculation_metadata(aggregated, country, validation)
+        project_for_methodology = {
+            "factory_country": country,
+            "production_volume": production_volume
+        }
+        methodology = generate_methodology(project_for_methodology, calc_metadata)
+        
         return {
             "status": "success",
             "project": {
@@ -341,7 +352,9 @@ async def debug_emissions(project_id: str, user_id: str = Depends(get_user)):
                 "electricity_mwh_input": aggregated.get("total_electricity_mwh"),
                 "electricity_tco2e": f"{aggregated.get('total_electricity_mwh', 0)} MWh × {emission_result['factors_used'].get('electricity')} kgCO2/MWh ÷ 1000 = {emission_result.get('scope2_tco2e')} tCO2e",
                 "natural_gas_explanation": f"Gas consumption in MWh: {aggregated.get('total_natural_gas_mwh', 0)} MWh. Factor: {emission_result['factors_used'].get('natural_gas')} kgCO2/MWh. Emissions: {aggregated.get('total_natural_gas_mwh', 0)} × {emission_result['factors_used'].get('natural_gas')} ÷ 1000 = {emission_result['by_fuel_type'].get('natural_gas', 0)} tCO2e"
-            }
+            },
+            "methodology": methodology,
+            "validation": validation
         }
     
     except HTTPException:
