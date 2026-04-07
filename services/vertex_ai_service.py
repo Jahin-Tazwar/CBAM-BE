@@ -84,17 +84,15 @@ def _invalidate_insights_cache(project_id: str):
 def get_fallback_explanation() -> dict:
     """Returns a generic pre-written explanation when Vertex AI fails."""
     return {
-        "summary": {
-            "total_emissions": 0,
-            "scope1": 0,
-            "scope2": 0,
-            "production": 0,
-            "intensity": 0
+        "emission_structure": "Data quality analysis is currently unavailable.",
+        "key_contributors": ["Unable to analyze key contributors at this time."],
+        "emission_types": {
+            "scope1": "Direct emissions from facility",
+            "scope2": "Indirect emissions from electricity"
         },
-        "breakdown": [],
-        "data_quality": {
-            "level": "unknown",
-            "completeness": 0
+        "data_quality_interpretation": {
+            "level_interpretation": "Data quality analysis unavailable",
+            "completeness_note": "Unable to determine data completeness"
         },
         "fallback": True,
         "message": "This report summarizes greenhouse gas emissions based on energy consumption data extracted from utility bills. Emissions were calculated using standard emission factors for fuels (IPCC) and country-specific electricity grid factors (IEA)."
@@ -214,6 +212,7 @@ OUTPUT JSON FORMAT:
     "level_interpretation": "Accurate description of what this quality level means based on actual metrics",
     "completeness_note": "What the completeness percentage indicates about data coverage"
   }}
+}}
 
 IMPORTANT: Return ONLY valid JSON. Be accurate - do not make up meanings that don't exist in our system."""
     
@@ -345,7 +344,6 @@ def _call_vertex_ai_json(prompt: str, project_id: str) -> dict | None:
         response_text = response.text.strip()
         
         # Try to extract JSON from response
-        # Handle case where AI wraps JSON in markdown code blocks
         json_match = re.search(r'\{[\s\S]*\}', response_text)
         if json_match:
             try:
@@ -369,9 +367,10 @@ def explain_report(project: dict, emissions: dict, validation: dict | None = Non
     SAFE MODE: Get a data-only structured explanation of the CBAM report.
     
     Returns structured JSON with:
-    - summary (emissions, scope breakdown, production, intensity)
-    - breakdown (list of energy sources)
-    - data_quality (level, completeness)
+    - emission_structure
+    - key_contributors
+    - emission_types
+    - data_quality_interpretation
     """
     project_id = project.get("id", "unknown")
     cache_key = _get_explanation_cache_key(project_id)
@@ -390,33 +389,6 @@ def explain_report(project: dict, emissions: dict, validation: dict | None = Non
     
     if result and isinstance(result, dict):
         # Ensure required fields exist
-        if "summary" not in result:
-            result["summary"] = {
-                "total_emissions": context.get("total_emissions_tco2e", 0),
-                "scope1": context.get("scope1_tco2e", 0),
-                "scope2": context.get("scope2_tco2e", 0),
-                "production": context.get("production_volume", 0),
-                "intensity": context.get("emissions_per_tonne", 0)
-            }
-        if "breakdown" not in result:
-            # Generate from energy_breakdown
-            energy_breakdown = context.get("energy_breakdown", {})
-            total_energy = sum(energy_breakdown.values()) if energy_breakdown else 1
-            result["breakdown"] = [
-                {
-                    "source": source,
-                    "value": round(value, 2),
-                    "percentage": round((value / total_energy) * 100, 1) if total_energy > 0 else 0
-                }
-                for source, value in energy_breakdown.items()
-            ]
-        if "data_quality" not in result:
-            result["data_quality"] = {
-                "level": context.get("data_quality", "unknown"),
-                "completeness": context.get("completeness", 0)
-            }
-        
-        # For interpretation-only mode, ensure all required fields exist
         if "emission_structure" not in result:
             result["emission_structure"] = "Emission analysis based on provided data."
         if "key_contributors" not in result:

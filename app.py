@@ -556,6 +556,78 @@ async def toggle_file_records(project_id: str, source_file: str, user_id: str = 
         raise HTTPException(status_code=500, detail=f"Failed to toggle file records: {str(e)}")
 
 
+@app.get("/projects/{project_id}/explain")
+async def get_report_explanation(project_id: str, user_id: str = Depends(get_user)):
+    """
+    Get an AI-generated explanation of the CBAM report.
+    
+    Uses Vertex AI to provide regulation-aligned explanations of:
+    - Emission drivers and contributors
+    - Methodology compliance and reliability
+    - Key assumptions and their impact
+    - Recommendations for improvement
+    
+    Falls back to a generic explanation if Vertex AI fails.
+    Results are cached for 24 hours to improve performance.
+    """
+    try:
+        supabase = get_supabase()
+        
+        project = supabase.table("projects").select("*").eq("id", project_id).eq("user_id", user_id).single().execute()
+        
+        if not project.data:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        project_data = project.data
+        reporting_year = project_data.get("reporting_year", datetime.now().year)
+        country = project_data.get("factory_country", "Unknown")
+        
+        aggregated = aggregate_energy(supabase, project_id, reporting_year)
+        
+        from calculations.emissions import calculate_emissions_from_aggregated
+        emission_result = calculate_emissions_from_aggregated(
+            aggregated,
+            country=country,
+            reporting_format="transitional"
+        )
+        
+        validation = validate_project_data(supabase, project_id, reporting_year)
+        
+        project_dict = {
+            "id": project_id,
+            "factory_name": project_data.get("factory_name", "Unknown"),
+            "factory_country": country,
+            "product_name": project_data.get("product_name", "Unknown"),
+            "cn_code": project_data.get("cn_code", "N/A"),
+            "reporting_year": reporting_year,
+            "production_volume": project_data.get("production_volume", 0),
+            "production_unit": project_data.get("production_unit", "tonnes"),
+        }
+        
+        explanation = explain_report(project_dict, emission_result, validation)
+        
+        return {
+            "status": "success",
+            "project_id": project_id,
+            "explanation": explanation,
+            "context": {
+                "factory_name": project_dict["factory_name"],
+                "country": country,
+                "total_emissions": emission_result["total_tco2e"],
+                "scope1": emission_result["scope1_tco2e"],
+                "scope2": emission_result["scope2_tco2e"],
+                "methodology": "Mixed Methodology"
+            }
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Failed to generate explanation: {str(e)}")
+
+
 @app.get("/files/{project_id}")
 async def list_project_files(project_id: str, user_id: str = Depends(get_user)):
     """List all uploaded files and their record counts for a project."""
@@ -594,83 +666,6 @@ async def list_project_files(project_id: str, user_id: str = Depends(get_user)):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to list files: {str(e)}")
-
-
-@app.get("/projects/{project_id}/explain")
-async def get_report_explanation(project_id: str, user_id: str = Depends(get_user)):
-    """
-    Get an AI-generated explanation of the CBAM report.
-    
-    Uses Vertex AI to provide regulation-aligned explanations of:
-    - Emission drivers and contributors
-    - Methodology compliance and reliability
-    - Key assumptions and their impact
-    - Recommendations for improvement
-    
-    Falls back to a generic explanation if Vertex AI fails.
-    Results are cached for 24 hours to improve performance.
-    """
-    try:
-        supabase = get_supabase()
-        
-        # Fetch project data
-        project = supabase.table("projects").select("*").eq("id", project_id).eq("user_id", user_id).single().execute()
-        
-        if not project.data:
-            raise HTTPException(status_code=404, detail="Project not found")
-        
-        project_data = project.data
-        reporting_year = project_data.get("reporting_year", datetime.now().year)
-        country = project_data.get("factory_country", "Unknown")
-        
-        # Get aggregation and emissions data
-        aggregated = aggregate_energy(supabase, project_id, reporting_year)
-        
-        from calculations.emissions import calculate_emissions_from_aggregated
-        emission_result = calculate_emissions_from_aggregated(
-            aggregated,
-            country=country,
-            reporting_format="transitional"
-        )
-        
-        # Get validation data
-        validation = validate_project_data(supabase, project_id, reporting_year)
-        
-        # Build project dict for the explain function
-        project_dict = {
-            "id": project_id,
-            "factory_name": project_data.get("factory_name", "Unknown"),
-            "factory_country": country,
-            "product_name": project_data.get("product_name", "Unknown"),
-            "cn_code": project_data.get("cn_code", "N/A"),
-            "reporting_year": reporting_year,
-            "production_volume": project_data.get("production_volume", 0),
-            "production_unit": project_data.get("production_unit", "tonnes"),
-        }
-        
-        # Get explanation from Vertex AI service
-        explanation = explain_report(project_dict, emission_result, validation)
-        
-        return {
-            "status": "success",
-            "project_id": project_id,
-            "explanation": explanation,
-            "context": {
-                "factory_name": project_dict["factory_name"],
-                "country": country,
-                "total_emissions": emission_result["total_tco2e"],
-                "scope1": emission_result["scope1_tco2e"],
-                "scope2": emission_result["scope2_tco2e"],
-                "methodology": "Mixed Methodology"
-            }
-        }
-    
-    except HTTPException:
-        raise
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Failed to generate explanation: {str(e)}")
 
 
 @app.get("/projects/{project_id}/insights")
