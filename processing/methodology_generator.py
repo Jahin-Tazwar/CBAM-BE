@@ -53,7 +53,10 @@ def generate_methodology(
         has_supplier_data=has_supplier_data,
         fallback_used=fallback_used,
         estimation_used=estimation_used,
-        country=country
+        country=country,
+        energy_types=energy_types,
+        completeness=completeness,
+        factors_used=factors_used
     )
     
     sections = _build_sections(
@@ -87,7 +90,10 @@ def _build_summary(
     has_supplier_data: bool,
     fallback_used: bool,
     estimation_used: bool,
-    country: str
+    country: str,
+    energy_types: list[str] | None = None,
+    completeness: float = 1.0,
+    factors_used: dict | None = None
 ) -> list[str]:
     """Build summary lines for UI display."""
     summary = []
@@ -106,6 +112,24 @@ def _build_summary(
     
     if estimation_used:
         summary.append("Some values estimated due to missing data")
+    
+    if energy_types:
+        summary.append(f"Energy types used: {', '.join(energy_types)}")
+    
+    if completeness < 1.0:
+        months_covered = int(completeness * 12)
+        summary.append(f"Data completeness: {int(completeness * 100)}% ({months_covered}/12 months)")
+    elif completeness == 1.0:
+        summary.append("Data completeness: 100% (12/12 months verified)")
+    
+    if factors_used:
+        elec_factor = factors_used.get("electricity")
+        if elec_factor:
+            summary.append(f"Electricity factor: {elec_factor} kgCO2e/MWh")
+        
+        gas_factor = factors_used.get("natural_gas")
+        if gas_factor:
+            summary.append(f"Natural gas factor: {gas_factor} kgCO2e/m3")
     
     return summary
 
