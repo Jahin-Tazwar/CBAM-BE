@@ -279,8 +279,8 @@ def get_calculation_metadata(
     with open(factors_path, "r") as f:
         factors_data = json.load(f)
     
-    electricity_values = factors_data.get("electricity", {}).get("values", {})
-    global_fallback = factors_data.get("electricity", {}).get("global_fallback", 0.445)
+    electricity_values = factors_data.get("factors", {}).get("electricity", {}).get("values", {})
+    global_fallback = factors_data.get("factors", {}).get("electricity", {}).get("global_fallback", 0.445)
     
     country_normalized = country.strip()
     
