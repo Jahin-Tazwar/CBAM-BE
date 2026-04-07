@@ -122,12 +122,13 @@ def _build_sections(
     has_supplier_data = calculation_metadata.get("has_supplier_data", False)
     fallback_used = calculation_metadata.get("fallback_used", False)
     estimation_used = calculation_metadata.get("estimation_used", False)
+    used_country_factor = calculation_metadata.get("used_country_factor", False)
     
     sections = []
     
     sections.append({
         "title": "Data Sources",
-        "content": _build_data_sources_content(energy_types, has_supplier_data, country)
+        "content": _build_data_sources_content(energy_types, has_supplier_data, country, used_country_factor)
     })
     
     sections.append({
@@ -154,7 +155,7 @@ def _build_sections(
     return sections
 
 
-def _build_data_sources_content(energy_types: list[str], has_supplier_data: bool, country: str) -> str:
+def _build_data_sources_content(energy_types: list[str], has_supplier_data: bool, country: str, used_country_factor: bool) -> str:
     """Build Data Sources section content."""
     energy_list = ", ".join(energy_types) if energy_types else "No energy data"
     
@@ -163,9 +164,12 @@ def _build_data_sources_content(energy_types: list[str], has_supplier_data: bool
     if has_supplier_data:
         content += "Supplier-specific emission data was provided by energy suppliers. "
     else:
-        content += f"Default emission factors from international standards (IPCC/IEA) were used for all calculations. "
+        content += "Default emission factors from international standards (IPCC/IEA) were used for all calculations. "
     
-    content += f"Country-specific grid emission factor for electricity was sourced for {country}."
+    if used_country_factor:
+        content += f"Country-specific grid emission factor for electricity was sourced for {country}."
+    else:
+        content += f"Country-specific grid emission factor for electricity was not available for {country}, so the global default factor was used."
     
     return content
 
@@ -222,7 +226,7 @@ def _build_assumptions_content(completeness: float, fallback_used: bool) -> str:
         content += f"• Missing data ({missing_months} month(s)): Default values or estimation used for periods without complete data. "
     
     if fallback_used:
-        content += "• Country-specific electricity factor unavailable: Used global default factor (445 gCO2/kWh) as fallback. "
+        content += "• Country-specific electricity factor for this country unavailable in the emission factors database: Used global default factor (445 gCO2/kWh) as fallback. "
     
     if not content:
         content = "No additional assumptions required - all data was complete and verified."
