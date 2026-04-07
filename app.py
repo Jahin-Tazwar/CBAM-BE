@@ -485,10 +485,17 @@ async def download_report_excel(report_id: str, user_id: str = Depends(get_user)
         report_project_id = result.data.get("project_id")
         excel_buffer = export_cbam_excel(json_report, supabase=supabase, project_id=report_project_id)
         
+        rp = json_report.get("reporting_period", {})
+        quarter_label = rp.get("quarter", "")
+        if quarter_label:
+            filename = f"CBAM_Report_{quarter_label}_{report_id}.xlsx"
+        else:
+            filename = f"CBAM_Report_annual_{report_id}.xlsx"
+        
         return StreamingResponse(
             excel_buffer,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f"attachment; filename=CBAM_Report_{report_id}.xlsx"}
+            headers={"Content-Disposition": f"attachment; filename={filename}"}
         )
     
     except HTTPException:
