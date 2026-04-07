@@ -487,12 +487,10 @@ async def download_report_excel(report_id: str, user_id: str = Depends(get_user)
         
         rp = json_report.get("reporting_period", {})
         quarter_label = rp.get("quarter", "")
-        print(f"[DOWNLOAD] report_id={report_id}, quarter_label='{quarter_label}', rp={rp}")
         if quarter_label:
             filename = f"CBAM_Report_{quarter_label}_{report_id}.xlsx"
         else:
             filename = f"CBAM_Report_annual_{report_id}.xlsx"
-        print(f"[DOWNLOAD] filename={filename}")
         
         return StreamingResponse(
             excel_buffer,
